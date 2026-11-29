@@ -6,6 +6,7 @@ At startup it downloads, and checks by sha256 before use:
 Then it runs the executor on 127.0.0.1:8088 and forwards every POST to it unchanged. Validators POST the
 batch request to the Space URL (the wasmRunnableUrl); GET shows a small status page.
 """
+import gzip
 import hashlib
 import json
 import os
@@ -31,10 +32,13 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "config.json").read_text())
 DATA = Path(os.environ.get("CPV_DATA", "/tmp/cpv"))
-RELEASE = "https://github.com/telegraphprotocol/telegraph-foundation/releases/download/modernbert-base-lora16-v1/"
-# from the kit README ("Current foundation and tokenizer")
-FOUNDATION_SHA256 = "0a49b325304bb4cf292e683929689d0457966be264f60bfc94d0072b614bf8e6"
-ENGINE_SHA256 = "77643d6e1176ab8744801cef93ccb844d0136ed32b8daa865d541f37d13292de"
+RELEASE = "https://github.com/telegraphprotocol/telegraph-foundation/releases/download/minicheck-deberta-v3-large-512-v1/"
+# from the release's SHA256SUMS; the foundation hash is the sha256 of foundation.json (the manifest)
+FOUNDATION_SHA256 = "675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a757300c"
+FOUNDATION_VERSION = "minicheck-deberta-v3-large"
+GRAPH_SHA256 = "d59b85650bd3a31f4b29e6c23693336bd5a30674dc6431ea86905b9274b4f46f"
+WEIGHTS_SHA256 = "baeff68c6597be859e5b6a679ce06459277680c86b7487288ddbab1f925c0902"
+ENGINE_SHA256 = "7927d9c857e575ac21b3f2a7b6d5b2fa0d1af8f2c8dd68ef75078ff56ef9a5e8"
 EXEC = "http://127.0.0.1:8088/"
 
 
@@ -65,15 +69,22 @@ def fetch(url: str, want: str, name: str) -> Path:
 
 
 DATA.mkdir(parents=True, exist_ok=True)
-onnx = fetch(RELEASE + "foundation_lora_fp32.onnx", FOUNDATION_SHA256, "foundation_lora_fp32.onnx")
+# the manifest names the graph and weights files, so all three must sit together under their release names
+manifest = fetch(RELEASE + "foundation.json", FOUNDATION_SHA256, "foundation.json")
+fetch(RELEASE + "foundation.onnx", GRAPH_SHA256, "foundation.onnx")
+fetch(RELEASE + "foundation.onnx.data", WEIGHTS_SHA256, "foundation.onnx.data")  # 1.7 GB
 engine = fetch(RELEASE + "foundation_engine.wasm", ENGINE_SHA256, "foundation_engine.wasm")
 package = fetch(CFG["base_url"] + "/CODE_PATCH_VERIFY.safetensors", CFG["adapter_sha256"], "CODE_PATCH_VERIFY.safetensors")
-binary = fetch(CFG["base_url"] + "/adapterexec-linux-amd64", CFG["executor_sha256"], "adapterexec")
+gz = fetch(CFG["base_url"] + "/adapterexec-linux-amd64.gz", CFG["executor_sha256"], "adapterexec.gz")
+binary = DATA / "adapterexec"
+with gzip.open(gz, "rb") as src, open(binary, "wb") as dst:
+    shutil.copyfileobj(src, dst, 1 << 20)
 binary.chmod(0o755)
 
 proc = subprocess.Popen(
     [str(binary), "--package", str(package), "--listen", "127.0.0.1:8088"],
-    env={**os.environ, "FOUNDATION_MODEL_PATH": str(onnx), "FOUNDATION_MODEL_HASH": FOUNDATION_SHA256,
+    env={**os.environ, "FOUNDATION_MODEL_PATH": str(manifest), "FOUNDATION_MODEL_HASH": FOUNDATION_SHA256,
+         "FOUNDATION_MODEL_VERSION": FOUNDATION_VERSION,
          "FOUNDATION_ENGINE_WASM_PATH": str(engine), "FOUNDATION_ENGINE_WASM_HASH": ENGINE_SHA256})
 for _ in range(300):  # the executor loads the foundation before it listens
     try:

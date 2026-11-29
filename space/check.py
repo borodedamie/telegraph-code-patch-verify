@@ -12,7 +12,7 @@ import json, sys, time, urllib.request
 
 url, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 30
 cfg = json.load(open(__file__.rsplit("/", 1)[0] + "/config.json"))
-text = [50281] + [1000 + i for i in range(510)] + [50282]  # [CLS] ... [SEP], 512 tokens
+text = [1] + [1000 + i for i in range(510)] + [2]  # DeBERTa [CLS] ... [SEP], 512 tokens
 body = {"batch": [{"tokens": text}] * n, "foundation_hash": "x", "adapter_hash": "x", "tokenizer_hash": "x"}
 t = time.time()
 req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -22,6 +22,6 @@ print(f"{len(out['results'])} scores in {time.time() - t:.0f}s; errors: {[x for 
 print("adapter_hash   ", out.get("adapter_hash"))
 print("foundation_hash", out.get("foundation_hash"))
 print("tokenizer_hash ", out.get("tokenizer_hash"))
-assert out.get("foundation_hash") == "0a49b325304bb4cf292e683929689d0457966be264f60bfc94d0072b614bf8e6"
-assert out.get("tokenizer_hash") == "67bc76f8b9386efba1a761c1c8e5ad439fd0eaf1c2826e9dd1a205c7af4dc456"
+assert out.get("foundation_hash") == "675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a757300c"
+assert out.get("tokenizer_hash") == "8bfb874b90f3b3ea9481289bf351eef77462f0935f526ea107f53789708cc5d4"
 print("identity OK; compare adapter_hash with the keccak256 prepare.sh printed")

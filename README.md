@@ -6,7 +6,7 @@ commit or CI run, did its build and tests pass? Built for the Telegraph Season I
 [telegraphprotocol/bounties#110](https://github.com/telegraphprotocol/bounties/issues/110).
 All results are from the Telegraph testnet (Ethereum Sepolia) and public repositories.
 
-The deliverable is a trained **evaluator adapter** — a LoRA reward model on ModernBERT-base that
+The deliverable is a trained **evaluator adapter** — a LoRA reward model on MiniCheck-DeBERTa-v3-Large that
 ranks the better of two CI-verdict answers. It replaces an earlier deterministic comparator (see
 "Comparator (legacy)"), which the node rejected as the wrong class for a `judgment` intent.
 
@@ -14,7 +14,7 @@ ranks the better of two CI-verdict answers. It replaces an earlier deterministic
 
 | Part | What it does | Status |
 |---|---|---|
-| [`adapter-host/`](adapter-host/) | Cloudflare Worker serving the adapter package (`wasmUrl`) and a static Linux build of the executor | Deployed |
+| [`adapter-host/`](adapter-host/) | Cloudflare Worker serving the adapter package (`wasmUrl`) and a Linux build of the executor | Deployed |
 | [`space/`](space/) | Hugging Face Gradio Space running the kit's executor (`wasmRunnableUrl`) | Deployed |
 | [`pairs/`](pairs/) | Preference pairs (prompt / better answer / worse answer) used to train and test the adapter | 171 pairs |
 | [`truth_sources/`](truth_sources/) | Three keyless public APIs that report a commit's CI verdict: GitHub check suites, GitLab commit pipeline status, Codeberg combined status | Uploaded; all 3 eligible |
@@ -23,21 +23,26 @@ ranks the better of two CI-verdict answers. It replaces an earlier deterministic
 
 ## Adapter module
 
-A LoRA (rank 8, alpha 32) Bradley-Terry reward model fine-tuned on ModernBERT-base
-(`modernbert-base-lora16-v1`, foundation hash `0a49b325304bb4cf292e683929689d0457966be264f60bfc94d0072b614bf8e6`).
+A LoRA (rank 8, alpha 16, query/value) Bradley-Terry reward model fine-tuned on
+`lytang/MiniCheck-DeBERTa-v3-Large` (`lora-v2` package for the `minicheck-deberta-v3-large-512-v1`
+foundation, hash `675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a757300c`).
 It scores a (question, answer) pair under the node's fixed template and tokenizer, so the
 package is a drop-in `CODE_PATCH_VERIFY` evaluator.
 
-**r6** (current, live):
+**r7** (current):
 
 | Field | Value |
 |---|---|
-| keccak256 (`wasmHash`) | `0x461b850afa136951ccd10217b8ca713a4de3587f9cb375dbede05dbc3769df85` |
-| package sha256 | `3a6440cbceb706e2bc36480b667a586ff8c4637eb759d0658b97e250e0f35d22` |
+| keccak256 (`wasmHash`) | `0x12e5ec24a562d6543c50e557d519ef810e67f62c70931c83e80a3948fd48d8ef` |
+| package sha256 | `00e12b6ef475bffa955628ef012af8fb7e7684d0fcbf9f8bc4c15a4be3f9174a` |
 | `wasmUrl` | `https://cpv-adapter.clientservices-907.workers.dev/CODE_PATCH_VERIFY.safetensors` |
 | `wasmRunnableUrl` | `https://borodedamie-cpv-evaluator.hf.space/gradio_api/score` |
 
-Trained on 171 preference pairs (146 train / 25 held-out), r6 scores **92% pairwise accuracy** on
+r7 replaces **r6** (`0x461b850a…`, ModernBERT-base, `lora-v1`), which the node marked `REPLACED`
+(`foundation_updated`) when the network moved to the MiniCheck foundation on 2026-11-28. Same
+pairs, same split, same held-out accuracy.
+
+Trained on 171 preference pairs (146 train / 25 held-out), r7 scores **92% pairwise accuracy** on
 the held-out set, beating the "prefer the longer answer" baseline (56%). The pairs cover
 cross-provider CI traps — skipped jobs, zero-job failures, GitLab optional/`allow_failure` jobs,
 Codeberg cancelled statuses, coverage-only failures and snapshot-only diffs — across GitHub,
