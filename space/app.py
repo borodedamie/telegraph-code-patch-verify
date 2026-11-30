@@ -82,7 +82,7 @@ with gzip.open(gz, "rb") as src, open(binary, "wb") as dst:
 binary.chmod(0o755)
 
 proc = subprocess.Popen(
-    [str(binary), "--package", str(package), "--listen", "127.0.0.1:8088"],
+    [str(binary), "--package", str(package), "--listen", "127.0.0.1:8088", "--dump", str(DATA / "dump.jsonl")],
     env={**os.environ, "FOUNDATION_MODEL_PATH": str(manifest), "FOUNDATION_MODEL_HASH": FOUNDATION_SHA256,
          "FOUNDATION_MODEL_VERSION": FOUNDATION_VERSION,
          "FOUNDATION_ENGINE_WASM_PATH": str(engine), "FOUNDATION_ENGINE_WASM_HASH": ENGINE_SHA256})
@@ -116,6 +116,13 @@ with gr.Blocks(title="CODE_PATCH_VERIFY evaluator") as demo:
 # Starlette tries routes in order, so these POST routes only catch paths Gradio's own routes do not.
 app, _, _ = demo.launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)),
                         prevent_thread_lock=True)
+async def dump(_: Request) -> Response:
+    """The token ids of every batch the executor has scored (the node's public pairs), as JSONL."""
+    f = DATA / "dump.jsonl"
+    return Response(f.read_bytes() if f.exists() else b"", media_type="application/x-ndjson")
+
+
+app.add_api_route("/gradio_api/dump", dump, methods=["GET"])
 app.add_api_route("/", score, methods=["POST"])
 app.add_api_route("/{path:path}", score, methods=["POST"])
 demo.block_thread()

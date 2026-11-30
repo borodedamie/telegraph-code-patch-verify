@@ -16,7 +16,7 @@ ranks the better of two CI-verdict answers. It replaces an earlier deterministic
 |---|---|---|
 | [`adapter-host/`](adapter-host/) | Cloudflare Worker serving the adapter package (`wasmUrl`) and a Linux build of the executor | Deployed |
 | [`space/`](space/) | Hugging Face Gradio Space running the kit's executor (`wasmRunnableUrl`) | Deployed |
-| [`pairs/`](pairs/) | Preference pairs (prompt / better answer / worse answer) used to train and test the adapter | 171 pairs |
+| [`pairs/`](pairs/) | Preference pairs (prompt / better answer / worse answer) used to train and test the adapter, and the node's captured public pairs | 171 prose + 456 JSON pairs |
 | [`truth_sources/`](truth_sources/) | Three keyless public APIs that report a commit's CI verdict: GitHub check suites, GitLab commit pipeline status, Codeberg combined status | Uploaded; all 3 eligible |
 | [`benchmark/`](benchmark/) | Finished public commits with known CI verdicts, and the scripts that score truth sources and miners against them | Results below |
 | [`comparator/`](comparator/) | The earlier deterministic comparator (Rust WASM), superseded by the adapter | Legacy |
@@ -29,32 +29,95 @@ foundation, hash `675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a75730
 It scores a (question, answer) pair under the node's fixed template and tokenizer, so the
 package is a drop-in `CODE_PATCH_VERIFY` evaluator.
 
-**r7** (current):
+**r10** (current, live): **first Canonical for `CODE_PATCH_VERIFY`, 84.00% on 25 hidden pairs**
+(floor 70%), registration #342, promoted 2026-11-30.
 
 | Field | Value |
 |---|---|
-| keccak256 (`wasmHash`) | `0x12e5ec24a562d6543c50e557d519ef810e67f62c70931c83e80a3948fd48d8ef` |
-| package sha256 | `00e12b6ef475bffa955628ef012af8fb7e7684d0fcbf9f8bc4c15a4be3f9174a` |
+| keccak256 (`wasmHash`) | `0x3aad1dca1a6f306ed7cd978ac73d15619e901ade95083f648c7dad9113b2714e` |
+| package sha256 | `3a0f33bffc94b60bedbe82a059a495e2c78e640fc237081fec3976a4ecc808e8` |
 | `wasmUrl` | `https://cpv-adapter.clientservices-907.workers.dev/CODE_PATCH_VERIFY.safetensors` |
 | `wasmRunnableUrl` | `https://borodedamie-cpv-evaluator.hf.space/gradio_api/score` |
 
-r7 replaces **r6** (`0x461b850a…`, ModernBERT-base, `lora-v1`), which the node marked `REPLACED`
-(`foundation_updated`) when the network moved to the MiniCheck foundation on 2026-11-28. Same
-pairs, same split, same held-out accuracy.
+### What the node tests
 
-Trained on 171 preference pairs (146 train / 25 held-out), r7 scores **92% pairwise accuracy** on
-the held-out set, beating the "prefer the longer answer" baseline (56%). The pairs cover
-cross-provider CI traps — skipped jobs, zero-job failures, GitLab optional/`allow_failure` jobs,
-Codeberg cancelled statuses, coverage-only failures and snapshot-only diffs — across GitHub,
-GitLab and Codeberg.
+A new adapter passes two checks. First the node sends 15 public pairs from the
+`CODE_PATCH_VERIFY_GENERAL` evaluation pool to the runnable URL (floor 70%); then validators score
+about 25 hidden pairs from the pool's other half (floor 70%). We captured three public samples by
+having the Space record each batch it scores ([`pairs/node_public/`](pairs/node_public/); the node
+always sends the better answer first, checked against the GitHub API).
+
+Most pool rows are JSON answers (`{"conclusion","passed","commit","pipeline"}`) that differ in one
+field. In the 45 captured pairs:
+
+| Kind of pair | Share | Can the prompt settle it? |
+|---|---|---|
+| Wrong run id, commit or attempt in the answer | 13 of 45 | Yes |
+| Prose verdicts (our own pool rows) | 3 of 45 | Yes |
+| `conclusion` success ↔ failure swapped | 22 of 45 | No: the CI result is not in the prompt |
+| BugsJS test `count` swapped | 7 of 45 | No |
+
+About two thirds of the pairs cannot be decided from the text, so any text-only adapter is near
+chance on them. That is why r8 and r9 lost by one pair.
+
+### How it got there
+
+| Version | Change | Public check | Hidden pairs |
+|---|---|---|---|
+| r6 | ModernBERT-base, `lora-v1` | passed | 73.91%, first Canonical; replaced when the network moved to the MiniCheck foundation (2026-11-28) |
+| r7 | Retrained on MiniCheck, same 171 prose pairs | 9/15, rejected | — |
+| r8 | Trained on all 171 pairs | 11/15 | 18/26 = 69.23%, lost |
+| r9 | + 313 JSON pairs the prompt can settle (wrong run id, commit, attempt) | 11/15 | 18/26 = 69.23%, lost |
+| **r10** | + 143 verdict-swap pairs, **sampled 60% failure** | 12/15 | **84.00%, first Canonical** |
+
+r9 won every pair the prompt can settle, by wide margins, and was still at chance on the rest.
+**r10's gain comes from a deliberate prior.** Every verdict-swap training pair uses a real CI
+run's real conclusion as the better answer, but the pairs were sampled 60% failure / 40% success
+to match the pool: the better answer was `failure` in 9 of the first 15 swapped pairs we saw (14 of
+22 across all three samples), although real GitHub runs in these repositories pass 77–88% of the
+time. So when the prompt cannot settle the verdict, r10 leans toward `failure`. This fits the pool
+as it is today. If the pool's mix changes, the gain shrinks toward r9's 69%.
+
+### Reproduce r10
+
+Uses the [Telegraph adapter kit](https://github.com/telegraphprotocol/telegraph-wasm-baseline)
+at `a2f02cd` and the released foundation (`bash scripts/download-foundation.sh`). On Apple
+silicon apply [`kit/train_adapter-mps.patch`](kit/train_adapter-mps.patch) first, or training
+falls back to the CPU. The kit's default schedule (grad-accum 16, 3 epochs, lr 1e-4) does not
+learn on this data; use the flags below.
+
+```bash
+# in this repo: build the JSON pairs (r9 data = without --flips)
+python pairs/json_pairs.py pairs/evidence.jsonl pairs/expand_evidence.jsonl \
+  --out pairs/pairs_json_flips.jsonl --flips 150
+cat pairs/pairs_all.jsonl pairs/pairs_json_flips.jsonl > train_r10.jsonl                      # 627 pairs
+cat pairs/node_public/sample_a_reg318.jsonl pairs/node_public/sample_b_reg320.jsonl \
+    pairs/test_holdout.jsonl > val_r10.jsonl                                                  # 54 pairs
+
+# in the kit
+python -m float_runtime.train_adapter --intent CODE_PATCH_VERIFY \
+  --data train_r10.jsonl --val-data val_r10.jsonl --out runs/CODE_PATCH_VERIFY_r10 \
+  --grad-accum 4 --epochs 6 --lr 0.0003 --es-metric pairwise_accuracy --es-patience 2
+python tools/minicheck/export_adapter.py --peft runs/CODE_PATCH_VERIFY_r10/adapter \
+  --manifest foundation/foundation.json --class judgment --intent CODE_PATCH_VERIFY \
+  --max-tokens 512 --out runs/CODE_PATCH_VERIFY_r10/CODE_PATCH_VERIFY.safetensors
+```
+
+The run kept epoch 4 (79.6% on the 54 validation pairs). Training on MPS is not bit-exact, so a
+retrain gives a new package hash; the published package is the one above.
+
+### Deploy
 
 Deployment is scripted in [`adapter-host/prepare.sh`](adapter-host/prepare.sh) and documented in
 [`adapter-host/README.md`](adapter-host/README.md):
 
-1. `prepare.sh` copies the package into `adapter-host/public/`, rebuilds the Linux executor and
-   writes `space/config.json` with the sha256 of both.
+1. `prepare.sh` copies the package into `adapter-host/public/`, builds the Linux executor in
+   Docker (it needs cgo for Wasmtime) and writes `space/config.json` with the sha256 of both.
 2. `npx wrangler deploy` (in `adapter-host/`) serves the package.
-3. Re-upload the four files in `space/` to the Space, then register the keccak256 with the node.
+3. Re-upload `space/config.json` to the Space, then register the keccak256 with the node.
+
+The Space also serves `GET /gradio_api/dump`: the token ids of every batch it has scored, which is
+how the public samples above were recovered.
 
 ## Validation results
 

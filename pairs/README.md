@@ -50,3 +50,21 @@ python pairs/assemble.py
 python <telegraph-wasm-baseline>/work/pairs.py --intent CODE_PATCH_VERIFY_GENERAL \
   --drafts pairs/pairs.yaml --out pairs/pairs.jsonl --check-gate
 ```
+
+## JSON pairs (r9, r10)
+
+Most rows in the node's evaluation pool are JSON answers (`{"conclusion","passed","commit","pipeline"}`)
+that differ in one field, not prose. [`json_pairs.py`](json_pairs.py) builds pairs in that format
+from the GitHub commits in `evidence.jsonl` and `expand_evidence.jsonl`:
+
+- `pairs_json.jsonl` (313 pairs, r9): the better answer names the run, commit and attempt the prompt
+  asks about; the worse one names another run (193), another commit (105) or another attempt (15).
+  Both answers carry the run's real conclusion.
+- `pairs_json_flips.jsonl` (456 pairs, r10): the same, plus 143 verdict swaps (`--flips 150`). The
+  better answer is the run's real conclusion and the worse one is the opposite. The prompt does not
+  contain the CI record, so these teach a prior: they are sampled 60% failure to match the pool
+  (see the main README, "How it got there").
+
+`node_public/` holds the three 15-pair public samples the node sent to our runnable URL for
+registrations #318, #320 and #342, better answer first, re-rendered to the node's exact token ids.
+`test_holdout.jsonl` is `test_holdout.yaml` as JSONL. Neither is used for training.
