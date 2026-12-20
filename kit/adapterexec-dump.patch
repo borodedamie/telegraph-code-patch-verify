@@ -1,8 +1,16 @@
 diff --git a/cmd/adapterexec/main.go b/cmd/adapterexec/main.go
-index a797c38..6cfd5e6 100644
+index a797c38..11fa39b 100644
 --- a/cmd/adapterexec/main.go
 +++ b/cmd/adapterexec/main.go
-@@ -76,12 +76,43 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
+@@ -36,6 +36,7 @@ import (
+ 	"log"
+ 	"net/http"
+ 	"os"
++	"strconv"
+ 	"sync"
+ 	"time"
+ 
+@@ -76,12 +77,43 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
  	_ = json.NewEncoder(w).Encode(body)
  }
  
@@ -32,7 +40,7 @@ index a797c38..6cfd5e6 100644
  // handler answers the batch request. Scores run one after another under mu:
  // the order does not change the bits, and one worker keeps memory bounded.
 -func handler(rt scorer) http.HandlerFunc {
-+func handler(rt scorer, dumpPath string) http.HandlerFunc {
++func handler(rt scorer, dumpPath string, lanes int) http.HandlerFunc {
  	var mu sync.Mutex
  	id := rt.Identity()
  	return func(w http.ResponseWriter, r *http.Request) {
@@ -47,9 +55,44 @@ index a797c38..6cfd5e6 100644
  		if r.Method != http.MethodPost {
  			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST a batch request"})
  			return
-@@ -116,6 +147,11 @@ func handler(rt scorer) http.HandlerFunc {
- 			results[i] = map[string]any{"score": s.Bits()}
+@@ -99,6 +131,10 @@ func handler(rt scorer) http.HandlerFunc {
+ 		tokens := make([][]int64, len(req.Batch))
+ 		start := time.Now()
+ 		mu.Lock()
++		// Score the batch's items in parallel, one per foundation lane: a score's bits do not
++		// depend on the lane, and batches still run one at a time so memory stays bounded.
++		var wg sync.WaitGroup
++		sem := make(chan struct{}, lanes)
+ 		for i, raw := range req.Batch {
+ 			var it tokensItem
+ 			if err := json.Unmarshal(raw, &it); err != nil {
+@@ -106,16 +142,27 @@ func handler(rt scorer) http.HandlerFunc {
+ 				continue
+ 			}
+ 			tokens[i] = it.Tokens
+-			s, err := rt.ScoreTokens(r.Context(), it.Tokens)
+-			if err != nil {
+-				log.Printf("item %d: tokens_len=%d -> error: %v", i, len(it.Tokens), err)
+-				results[i] = map[string]any{"error": err.Error()}
+-				continue
+-			}
+-			log.Printf("item %d: tokens_len=%d -> score=%d (%s)", i, len(it.Tokens), s.Bits(), s.Hex())
+-			results[i] = map[string]any{"score": s.Bits()}
++			wg.Add(1)
++			sem <- struct{}{}
++			go func(i int, ids []int64) {
++				defer func() { <-sem; wg.Done() }()
++				s, err := rt.ScoreTokens(r.Context(), ids)
++				if err != nil {
++					log.Printf("item %d: tokens_len=%d -> error: %v", i, len(ids), err)
++					results[i] = map[string]any{"error": err.Error()}
++					return
++				}
++				log.Printf("item %d: tokens_len=%d -> score=%d (%s)", i, len(ids), s.Bits(), s.Hex())
++				results[i] = map[string]any{"score": s.Bits()}
++			}(i, it.Tokens)
  		}
++		wg.Wait()
  		mu.Unlock()
 +		if dumpPath != "" {
 +			if err := appendDump(dumpPath, req, tokens); err != nil {
@@ -59,7 +102,18 @@ index a797c38..6cfd5e6 100644
  		body := map[string]any{"results": results}
  		if req.FoundationHash != "" || req.AdapterHash != "" || req.TokenizerHash != "" {
  			body["foundation_hash"], body["adapter_hash"], body["tokenizer_hash"] = id.FoundationHash, id.AdapterHash, id.TokenizerHash
-@@ -185,6 +221,7 @@ func load(ctx context.Context, pkgPath string) (*wasmrt.LoRARuntime, error) {
+@@ -168,7 +215,9 @@ func load(ctx context.Context, pkgPath string) (*wasmrt.LoRARuntime, error) {
+ 	if manifest.MaxTokens != 512 || manifest.Model != "lytang/MiniCheck-DeBERTa-v3-Large" {
+ 		return nil, fmt.Errorf("use the released 512-token MiniCheck foundation")
+ 	}
+-	cfg.Lanes = 1
++	if os.Getenv(wasmrt.FoundationLanesEnv) == "" {
++		cfg.Lanes = 1 // one worker keeps memory bounded; set FOUNDATION_LANES to score items in parallel
++	}
+ 	f, err := wasmrt.LoadFoundation(ctx, cfg)
+ 	if err != nil {
+ 		return nil, err
+@@ -185,6 +234,7 @@ func load(ctx context.Context, pkgPath string) (*wasmrt.LoRARuntime, error) {
  func main() {
  	pkgPath := flag.String("package", "", "the safetensors delta package you registered (required)")
  	listen := flag.String("listen", "127.0.0.1:8080", "listen address")
@@ -67,12 +121,31 @@ index a797c38..6cfd5e6 100644
  	flag.Parse()
  	if *pkgPath == "" {
  		log.Fatal("--package is required")
-@@ -195,7 +232,7 @@ func main() {
+@@ -193,9 +243,13 @@ func main() {
+ 	if err != nil {
+ 		log.Fatalf("adapterexec: %v", err)
  	}
++	lanes := 1
++	if n, err := strconv.Atoi(os.Getenv(wasmrt.FoundationLanesEnv)); err == nil && n > 0 {
++		lanes = n
++	}
  	srv := &http.Server{
  		Addr:        *listen,
 -		Handler:     http.MaxBytesHandler(handler(rt), maxRequestBytes),
-+		Handler:     http.MaxBytesHandler(handler(rt, *dump), maxRequestBytes),
++		Handler:     http.MaxBytesHandler(handler(rt, *dump, lanes), maxRequestBytes),
  		ReadTimeout: serverReadTimeout,
  	}
  	log.Printf("adapterexec listening on %s", *listen)
+diff --git a/cmd/adapterexec/main_test.go b/cmd/adapterexec/main_test.go
+index 007610f..1f528e0 100644
+--- a/cmd/adapterexec/main_test.go
++++ b/cmd/adapterexec/main_test.go
+@@ -51,7 +51,7 @@ func tinyExecutor(t *testing.T) (*httptest.Server, remote.BatchIdentity) {
+ 		t.Fatal(err)
+ 	}
+ 	t.Cleanup(func() { rt.Close(context.Background()); f.Close(context.Background()) })
+-	srv := httptest.NewServer(handler(rt))
++	srv := httptest.NewServer(handler(rt, "", 1))
+ 	t.Cleanup(srv.Close)
+ 	return srv, remote.BatchIdentity{FoundationHash: f.Hash(),
+ 		AdapterHash: hex.EncodeToString(crypto.Keccak256(pkg)), TokenizerHash: f.TokenizerHash()}

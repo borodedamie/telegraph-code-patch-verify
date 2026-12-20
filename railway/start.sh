@@ -30,7 +30,8 @@ gunzip -c "$D/adapterexec.gz" > "$D/adapterexec" && chmod +x "$D/adapterexec"
 
 export FOUNDATION_MODEL_PATH="$D/foundation.json" FOUNDATION_MODEL_HASH="$FOUNDATION_SHA256" \
        FOUNDATION_MODEL_VERSION=minicheck-deberta-v3-large \
-       FOUNDATION_ENGINE_WASM_PATH="$D/foundation_engine.wasm" FOUNDATION_ENGINE_WASM_HASH="$ENGINE_SHA256"
+       FOUNDATION_ENGINE_WASM_PATH="$D/foundation_engine.wasm" FOUNDATION_ENGINE_WASM_HASH="$ENGINE_SHA256" \
+       FOUNDATION_LANES="${FOUNDATION_LANES:-4}"  # items scored in parallel; same bits, ~3x faster at 4
 # POST any path = score a batch (the runnable URL); GET = the recorded batches (health check)
 exec "$D/adapterexec" --package "$D/CODE_PATCH_VERIFY.safetensors" --listen "0.0.0.0:${PORT:-8080}" \
      --dump "$D/dump.jsonl"

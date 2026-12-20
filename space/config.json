@@ -1,5 +1,5 @@
 {
   "base_url": "https://cpv-adapter.clientservices-907.workers.dev",
   "adapter_sha256": "33253b2c0ff6f8103aa50c7e3aebfbaf6ec685b5b1f33a983d863d32e70b143b",
-  "executor_sha256": "f58bec1f28b38286b89aea736c427597300c75546fe95d3541315d5e24271eb4"
+  "executor_sha256": "b6d584ca151169bcd4655b214a15d27c2324f3a9231486ef975030be25af57fd"
 }
