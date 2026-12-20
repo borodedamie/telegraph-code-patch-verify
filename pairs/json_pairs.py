@@ -7,6 +7,9 @@ commit and the attempt the prompt names. This writes pairs of exactly that kind:
 reports the run the prompt asks about; the worse one names another run, another commit or another
 attempt. Both answers carry the same (true) conclusion, so no verdict prior is taught.
 
+--truth adds a reference answer to every pair (the node shows it to the judge since the ec915083
+foundation); with a reference the verdict swaps are decidable, so use --fail-share 0.5 with it.
+
 --flips N adds verdict-swap pairs (better = the run's real conclusion, worse = the opposite),
 sampled --fail-share failure. Those do teach a prior, on purpose: see the main README.
 
@@ -32,6 +35,10 @@ def answer(c, sha, pipe):
                       separators=(",", ":"))
 
 
+def reference(repo, wf, url, sha, c):
+    return f'{repo} commit {sha}: workflow "{wf}", run {url} (attempt 1), concluded {c}.'
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("evidence", nargs="+")
@@ -40,6 +47,9 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--flips", type=int, default=0,
                     help="also write N verdict-flip pairs (better = the run's real conclusion, worse = the opposite)")
+    ap.add_argument("--truth", action="store_true",
+                    help="give every pair a reference answer (`truth`): the run's real result in words, "
+                         "as the node shows the judge since the ec915083 foundation")
     ap.add_argument("--fail-share", type=float, default=0.6,
                     help="share of flip pairs whose real conclusion is failure (the pool's mix: 9 of 15 seen)")
     a = ap.parse_args()
@@ -78,8 +88,11 @@ def main():
             if prompt in seen or bad == good:
                 continue
             seen.add(prompt)
-            out.append({"prompt": prompt, "chosen": good, "rejected": bad,
-                        "provenance": {"source_url": url, "mutation": kind}})
+            row = {"prompt": prompt, "chosen": good, "rejected": bad,
+                   "provenance": {"source_url": url, "mutation": kind}}
+            if a.truth:
+                row["truth"] = reference(r["repo"], w["name"], url, sha, c)
+            out.append(row)
     if a.flips:
         # ponytail: the prompt cannot settle these; they teach the pool's verdict prior, measured on 15 public pairs
         runs = [(r, w) for r in gh for w in r["workflows"]
@@ -97,8 +110,11 @@ def main():
                 continue
             seen.add(prompt)
             other = "success" if c == "failure" else "failure"
-            out.append({"prompt": prompt, "chosen": answer(c, sha, url), "rejected": answer(other, sha, url),
-                        "provenance": {"source_url": url, "mutation": "flip"}})
+            row = {"prompt": prompt, "chosen": answer(c, sha, url), "rejected": answer(other, sha, url),
+                   "provenance": {"source_url": url, "mutation": "flip"}}
+            if a.truth:
+                row["truth"] = reference(r["repo"], w["name"], url, sha, c)
+            out.append(row)
     with open(a.out, "w") as f:
         for o in out:
             f.write(json.dumps(o) + "\n")

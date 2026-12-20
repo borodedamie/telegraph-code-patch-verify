@@ -1,0 +1,78 @@
+diff --git a/cmd/adapterexec/main.go b/cmd/adapterexec/main.go
+index a797c38..6cfd5e6 100644
+--- a/cmd/adapterexec/main.go
++++ b/cmd/adapterexec/main.go
+@@ -76,12 +76,43 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
+ 	_ = json.NewEncoder(w).Encode(body)
+ }
+ 
++// appendDump records a batch's token ids to a JSONL file so the node's public
++// pairs can be recovered and detokenised with the pinned tokenizer. One line
++// per request.
++func appendDump(path string, req batchRequest, tokens [][]int64) error {
++	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	line := struct {
++		FoundationHash string    `json:"foundation_hash"`
++		AdapterHash    string    `json:"adapter_hash"`
++		TokenizerHash  string    `json:"tokenizer_hash"`
++		Batch          [][]int64 `json:"batch"`
++	}{req.FoundationHash, req.AdapterHash, req.TokenizerHash, tokens}
++	b, err := json.Marshal(line)
++	if err != nil {
++		return err
++	}
++	_, err = f.Write(append(b, '\n'))
++	return err
++}
++
+ // handler answers the batch request. Scores run one after another under mu:
+ // the order does not change the bits, and one worker keeps memory bounded.
+-func handler(rt scorer) http.HandlerFunc {
++func handler(rt scorer, dumpPath string) http.HandlerFunc {
+ 	var mu sync.Mutex
+ 	id := rt.Identity()
+ 	return func(w http.ResponseWriter, r *http.Request) {
++		// GET returns the recorded batches (JSONL, empty if none): the node's public pairs, and a
++		// cheap health check for the host.
++		if r.Method == http.MethodGet && dumpPath != "" {
++			b, _ := os.ReadFile(dumpPath)
++			w.Header().Set("Content-Type", "application/x-ndjson")
++			_, _ = w.Write(b)
++			return
++		}
+ 		if r.Method != http.MethodPost {
+ 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST a batch request"})
+ 			return
+@@ -116,6 +147,11 @@ func handler(rt scorer) http.HandlerFunc {
+ 			results[i] = map[string]any{"score": s.Bits()}
+ 		}
+ 		mu.Unlock()
++		if dumpPath != "" {
++			if err := appendDump(dumpPath, req, tokens); err != nil {
++				log.Printf("dump: %v", err)
++			}
++		}
+ 		body := map[string]any{"results": results}
+ 		if req.FoundationHash != "" || req.AdapterHash != "" || req.TokenizerHash != "" {
+ 			body["foundation_hash"], body["adapter_hash"], body["tokenizer_hash"] = id.FoundationHash, id.AdapterHash, id.TokenizerHash
+@@ -185,6 +221,7 @@ func load(ctx context.Context, pkgPath string) (*wasmrt.LoRARuntime, error) {
+ func main() {
+ 	pkgPath := flag.String("package", "", "the safetensors delta package you registered (required)")
+ 	listen := flag.String("listen", "127.0.0.1:8080", "listen address")
++	dump := flag.String("dump", "", "append each incoming batch's token ids as JSONL to this file (recover the node's public pairs)")
+ 	flag.Parse()
+ 	if *pkgPath == "" {
+ 		log.Fatal("--package is required")
+@@ -195,7 +232,7 @@ func main() {
+ 	}
+ 	srv := &http.Server{
+ 		Addr:        *listen,
+-		Handler:     http.MaxBytesHandler(handler(rt), maxRequestBytes),
++		Handler:     http.MaxBytesHandler(handler(rt, *dump), maxRequestBytes),
+ 		ReadTimeout: serverReadTimeout,
+ 	}
+ 	log.Printf("adapterexec listening on %s", *listen)

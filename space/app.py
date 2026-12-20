@@ -32,12 +32,13 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "config.json").read_text())
 DATA = Path(os.environ.get("CPV_DATA", "/tmp/cpv"))
-RELEASE = "https://github.com/telegraphprotocol/telegraph-foundation/releases/download/minicheck-deberta-v3-large-512-v1/"
+RELEASE = "https://github.com/telegraphprotocol/telegraph-foundation/releases/download/minicheck-deberta-v3-large-512-with-ref-v1/"
 # from the release's SHA256SUMS; the foundation hash is the sha256 of foundation.json (the manifest)
-FOUNDATION_SHA256 = "675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a757300c"
+FOUNDATION_SHA256 = "ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726"
 FOUNDATION_VERSION = "minicheck-deberta-v3-large"
 GRAPH_SHA256 = "d59b85650bd3a31f4b29e6c23693336bd5a30674dc6431ea86905b9274b4f46f"
-WEIGHTS_SHA256 = "baeff68c6597be859e5b6a679ce06459277680c86b7487288ddbab1f925c0902"
+WEIGHTS_SHA256 = "fe6cc0ab8bd5edf2c83537f8578131bddb83376af55c04e84c50ca82c6ad761f"
+HEAD_SHA256 = "23ce7d5588acea643b4bb7f2f2aae0dd5821b1f219ceb4807793d931728c9aff"
 ENGINE_SHA256 = "7927d9c857e575ac21b3f2a7b6d5b2fa0d1af8f2c8dd68ef75078ff56ef9a5e8"
 EXEC = "http://127.0.0.1:8088/"
 
@@ -69,10 +70,11 @@ def fetch(url: str, want: str, name: str) -> Path:
 
 
 DATA.mkdir(parents=True, exist_ok=True)
-# the manifest names the graph and weights files, so all three must sit together under their release names
+# the manifest names the graph, weights and head files, so they must sit together under their release names
 manifest = fetch(RELEASE + "foundation.json", FOUNDATION_SHA256, "foundation.json")
 fetch(RELEASE + "foundation.onnx", GRAPH_SHA256, "foundation.onnx")
 fetch(RELEASE + "foundation.onnx.data", WEIGHTS_SHA256, "foundation.onnx.data")  # 1.7 GB
+fetch(RELEASE + "head.safetensors", HEAD_SHA256, "head.safetensors")
 engine = fetch(RELEASE + "foundation_engine.wasm", ENGINE_SHA256, "foundation_engine.wasm")
 package = fetch(CFG["base_url"] + "/CODE_PATCH_VERIFY.safetensors", CFG["adapter_sha256"], "CODE_PATCH_VERIFY.safetensors")
 gz = fetch(CFG["base_url"] + "/adapterexec-linux-amd64.gz", CFG["executor_sha256"], "adapterexec.gz")

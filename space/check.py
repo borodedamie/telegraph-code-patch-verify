@@ -22,6 +22,6 @@ print(f"{len(out['results'])} scores in {time.time() - t:.0f}s; errors: {[x for 
 print("adapter_hash   ", out.get("adapter_hash"))
 print("foundation_hash", out.get("foundation_hash"))
 print("tokenizer_hash ", out.get("tokenizer_hash"))
-assert out.get("foundation_hash") == "675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a757300c"
+assert out.get("foundation_hash") == "ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726"
 assert out.get("tokenizer_hash") == "8bfb874b90f3b3ea9481289bf351eef77462f0935f526ea107f53789708cc5d4"
 print("identity OK; compare adapter_hash with the keccak256 prepare.sh printed")
